@@ -57,7 +57,7 @@ public class IterativeNQueenSolverGUI {
         
         // Update local board and notify GUI
         updateLocalBoard(rows, 1);
-        notifyGUI(1);
+        notifyGUI(1, true);
 
         int r = 1;  // Start from row 1
         int c = 0;  // Current column to try
@@ -83,7 +83,7 @@ public class IterativeNQueenSolverGUI {
                 
                 // Update visualization
                 updateLocalBoard(rows, r);
-                notifyGUI(r);
+                notifyGUI(r, true);
                 
                 // Add delay for visualization
                 if (delay > 0) {
@@ -110,7 +110,8 @@ public class IterativeNQueenSolverGUI {
                         
                         // Final update to GUI with solution
                         updateLocalBoard(rows, size);
-                        gui.updateThreadPanel(threadId, copyBoard(localBoard), size, true);
+                        notifyGUI(size, false);
+                        markSolved();
                     }
                     return;
                 }
@@ -122,7 +123,7 @@ public class IterativeNQueenSolverGUI {
                     
                     // Update visualization for backtracking
                     updateLocalBoard(rows, r);
-                    notifyGUI(r);
+                    notifyGUI(r, true);
                     
                     if (delay > 0) {
                         try {
@@ -135,6 +136,9 @@ public class IterativeNQueenSolverGUI {
                 }
             }
         }
+        
+        // Thread finished without finding solution
+        notifyGUI(0, false);
     }
 
     /**
@@ -182,10 +186,20 @@ public class IterativeNQueenSolverGUI {
      * Notifies GUI of current state
      * 
      * @param currentRow Current row being processed
+     * @param working Whether the thread is actively working
      */
-    private void notifyGUI(int currentRow) {
+    private void notifyGUI(int currentRow, boolean working) {
         if (gui != null && !solved.get()) {
-            gui.updateThreadPanel(threadId, copyBoard(localBoard), currentRow, false);
+            gui.updateThreadPanel(threadId, copyBoard(localBoard), currentRow, working);
+        }
+    }
+
+    /**
+     * Marks this thread as having found a solution in the GUI
+     */
+    private void markSolved() {
+        if (gui != null) {
+            gui.markThreadSolved(threadId);
         }
     }
 

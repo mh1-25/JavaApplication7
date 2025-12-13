@@ -5,11 +5,9 @@ import javax.swing.border.*;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Enhanced N-Queens GUI with real-time visualization and all solutions display
+ * Enhanced N-Queens GUI with integration to Board and MultiThreadNQueenSolverGUI
  */
 public class NQueensGUI extends JFrame {
     
@@ -32,11 +30,15 @@ public class NQueensGUI extends JFrame {
     
     // State
     private List<int[][]> allSolutions;
-    private ExecutorService executor;
+    private List<ThreadStatusPanel> threadPanels;
     private volatile boolean isRunning = false;
     private int currentN = 8;
     private int currentThreadCount = 4;
     private int currentDelay = 50;
+    
+    // Solver components
+    private Board board;
+    private MultiThreadNQueenSolverGUI solver;
     
     public NQueensGUI() {
         setTitle("N-Queens Multi-threaded Solver - Real-time Visualization");
@@ -45,6 +47,7 @@ public class NQueensGUI extends JFrame {
         getContentPane().setBackground(new Color(43, 43, 43));
         
         allSolutions = new ArrayList<>();
+        threadPanels = new ArrayList<>();
         
         initComponents();
         setSize(1400, 900);
@@ -266,6 +269,7 @@ public class NQueensGUI extends JFrame {
             allSolutions.clear();
             solutionsPanel.removeAll();
             threadStatusPanel.removeAll();
+            threadPanels.clear();
             logArea.setText("");
             solutionCountLabel.setText("Solutions Found: 0");
             
@@ -282,11 +286,10 @@ public class NQueensGUI extends JFrame {
             
             log("Starting solver with N=" + currentN + ", Threads=" + currentThreadCount + ", Delay=" + currentDelay + "ms");
             
-            // Create thread pool
-            executor = Executors.newFixedThreadPool(currentThreadCount);
+            // Create Board using the Board class
+            board = new Board(currentN);
             
             // Create thread status panels
-            List<ThreadStatusPanel> threadPanels = new ArrayList<>();
             for (int i = 0; i < currentThreadCount; i++) {
                 ThreadStatusPanel tsp = new ThreadStatusPanel(i, currentN);
                 threadPanels.add(tsp);
@@ -298,77 +301,16 @@ public class NQueensGUI extends JFrame {
             
             long startTime = System.currentTimeMillis();
             
-            // Submit tasks
-            List<Future<?>> futures = new ArrayList<>();
-            AtomicInteger solutionsFound = new AtomicInteger(0);
-            
-            for (int col = 0; col < currentN; col++) {
-                final int startCol = col;
-                final int threadIndex = col % currentThreadCount;
-                final ThreadStatusPanel tsp = threadPanels.get(threadIndex);
-                
-                Future<?> future = executor.submit(() -> {
-                    if (!isRunning) return;
-                    
-                    SwingUtilities.invokeLater(() -> {
-                        tsp.setStatus("Exploring column " + startCol);
-                        tsp.setWorking(true);
-                    });
-                    
-                    try {
-                        RealTimeIterativeNQueenSolver solver = new RealTimeIterativeNQueenSolver(
-                            currentN, 
-                            currentDelay, 
-                            tsp
-                        );
-                        
-                        List<int[][]> solutions = solver.solveFromColumn(startCol);
-                        
-                        if (isRunning && !solutions.isEmpty()) {
-                            synchronized (allSolutions) {
-                                allSolutions.addAll(solutions);
-                                int totalFound = solutionsFound.addAndGet(solutions.size());
-                                
-                                SwingUtilities.invokeLater(() -> {
-                                    for (int[][] sol : solutions) {
-                                        addSolutionToPanel(sol, startCol, threadIndex);
-                                    }
-                                    solutionCountLabel.setText("Solutions Found: " + totalFound);
-                                });
-                            }
-                            
-                            log("Thread " + threadIndex + " found " + solutions.size() + 
-                                " solution(s) from column " + startCol);
-                        }
-                        
-                        SwingUtilities.invokeLater(() -> {
-                            tsp.setStatus("Completed column " + startCol);
-                            tsp.setSolved(solutions.size() > 0);
-                            tsp.setWorking(false);
-                        });
-                        
-                    } catch (Exception e) {
-                        log("Thread " + threadIndex + " error: " + e.getMessage());
-                        SwingUtilities.invokeLater(() -> {
-                            tsp.setStatus("Error");
-                            tsp.setWorking(false);
-                        });
-                    }
-                });
-                
-                futures.add(future);
-            }
-            
-            // Wait for completion
+            // Start solving in a separate thread
             new Thread(() -> {
                 try {
-                    for (Future<?> f : futures) {
-                        if (!isRunning) break;
-                        f.get();
-                    }
-                } catch (Exception e) {
-                    log("Error: " + e.getMessage());
-                } finally {
+                    // Create and use MultiThreadNQueenSolverGUI
+                    solver = new MultiThreadNQueenSolverGUI(board, currentThreadCount, currentDelay, this);
+                    solver.solve();
+                    
+                    // Get the solved board
+                    int[][] solvedBoard = board.getBoard();
+                    
                     long endTime = System.currentTimeMillis();
                     long duration = endTime - startTime;
                     
@@ -377,19 +319,35 @@ public class NQueensGUI extends JFrame {
                         progressBar.setValue(100);
                         
                         if (isRunning) {
-                            statusLabel.setText("Completed!");
-                            timeLabel.setText("Time: " + duration + " ms");
-                            log("Solving completed in " + duration + " ms. Total solutions: " + allSolutions.size());
-                            
-                            if (allSolutions.isEmpty()) {
-                                log("No solutions found for N=" + currentN);
+                            if (solver.isSolved()) {
+                                // Add the solution to display
+                                allSolutions.add(solvedBoard);
+                                addSolutionToPanel(solvedBoard, 0, 0);
+                                solutionCountLabel.setText("Solutions Found: " + allSolutions.size());
+                                
+                                statusLabel.setText("Solution found!");
+                                log("Solution found for N=" + currentN);
+                            } else {
+                                statusLabel.setText("No solution found");
+                                log("No solution found for N=" + currentN);
                             }
+                            
+                            timeLabel.setText("Time: " + duration + " ms");
+                            log("Solving completed in " + duration + " ms");
                         } else {
                             statusLabel.setText("Stopped");
                             timeLabel.setText("Time: " + duration + " ms (interrupted)");
-                            log("Stopped. Solutions found: " + allSolutions.size());
+                            log("Stopped by user");
                         }
                         
+                        finishSolving();
+                    });
+                    
+                } catch (Exception e) {
+                    log("Error during solving: " + e.getMessage());
+                    e.printStackTrace();
+                    SwingUtilities.invokeLater(() -> {
+                        statusLabel.setText("Error occurred");
                         finishSolving();
                     });
                 }
@@ -406,8 +364,8 @@ public class NQueensGUI extends JFrame {
     
     private void stopSolving() {
         isRunning = false;
-        if (executor != null) {
-            executor.shutdownNow();
+        if (solver != null) {
+            solver.stop();
         }
         log("Stop requested by user");
     }
@@ -418,6 +376,7 @@ public class NQueensGUI extends JFrame {
         }
         
         allSolutions.clear();
+        threadPanels.clear();
         solutionsPanel.removeAll();
         threadStatusPanel.removeAll();
         logArea.setText("");
@@ -442,9 +401,37 @@ public class NQueensGUI extends JFrame {
         nSpinner.setEnabled(true);
         threadSpinner.setEnabled(true);
         delaySpinner.setEnabled(true);
-        
-        if (executor != null) {
-            executor.shutdown();
+    }
+    
+    /**
+     * Update thread panel with current board state
+     * Called by IterativeNQueenSolverGUI
+     */
+    public void updateThreadPanel(int threadId, int[][] currentBoard, int currentRow, boolean working) {
+        if (threadId >= 0 && threadId < threadPanels.size()) {
+            ThreadStatusPanel panel = threadPanels.get(threadId);
+            SwingUtilities.invokeLater(() -> {
+                panel.updateBoard(currentBoard, currentRow);
+                panel.setWorking(working);
+                if (working && currentRow > 0) {
+                    panel.setStatus("Exploring row " + currentRow);
+                } else if (!working) {
+                    panel.setStatus("Completed");
+                }
+            });
+        }
+    }
+    
+    /**
+     * Mark thread as having found a solution
+     */
+    public void markThreadSolved(int threadId) {
+        if (threadId >= 0 && threadId < threadPanels.size()) {
+            ThreadStatusPanel panel = threadPanels.get(threadId);
+            SwingUtilities.invokeLater(() -> {
+                panel.setSolved(true);
+                panel.setStatus("Solution found!");
+            });
         }
     }
     
@@ -468,7 +455,7 @@ public class NQueensGUI extends JFrame {
         solutionLabel.setForeground(Color.WHITE);
         infoPanel.add(solutionLabel);
         
-        JLabel detailLabel = new JLabel("Thread " + threadId + " | Col " + startCol, SwingConstants.CENTER);
+        JLabel detailLabel = new JLabel("N = " + board.length, SwingConstants.CENTER);
         detailLabel.setFont(new Font("Arial", Font.PLAIN, 10));
         detailLabel.setForeground(Color.LIGHT_GRAY);
         infoPanel.add(detailLabel);
@@ -686,10 +673,5 @@ public class NQueensGUI extends JFrame {
             }
             new NQueensGUI().setVisible(true);
         });
-    }
-
-    public void updateThreadPanel(int threadId, int[][] copyBoard, int size, boolean b) {
-        // TODO Auto-generated method stub
-        throw new UnsupportedOperationException("Unimplemented method 'updateThreadPanel'");
     }
 }
