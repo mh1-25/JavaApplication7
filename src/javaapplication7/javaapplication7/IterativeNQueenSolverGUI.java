@@ -1,16 +1,18 @@
 package javaapplication7;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Iterative backtracking N-Queens solver with real-time GUI updates
  * This class performs the actual solving algorithm and sends updates to GUI
+ * Modified to find ALL solutions, not just the first one
  */
 public class IterativeNQueenSolverGUI {
 
     private final int size;
-    private final int[][] sharedBoard;  // Reference to shared board for final solution
-    private final AtomicBoolean solved;
+    private final List<int[][]> sharedSolutions;  // Shared list for all solutions
     private final AtomicBoolean stopped;
     private final int delay;
     private final NQueensGUI gui;
@@ -18,22 +20,21 @@ public class IterativeNQueenSolverGUI {
     
     // Local working board for this thread
     private int[][] localBoard;
+    private int solutionsFoundByThisThread = 0;
 
     /**
      * Constructor
      * @param size Board size (N)
-     * @param sharedBoard Shared board for storing final solution
-     * @param solved Atomic flag indicating if any thread found solution
+     * @param sharedSolutions Shared list for storing all solutions
      * @param stopped Atomic flag for stopping execution
      * @param delay Milliseconds to wait between steps (for visualization)
      * @param gui GUI reference for sending updates
      * @param threadId This thread's identifier
      */
-    public IterativeNQueenSolverGUI(int size, int[][] sharedBoard, AtomicBoolean solved, 
+    public IterativeNQueenSolverGUI(int size, List<int[][]> sharedSolutions, 
                                     AtomicBoolean stopped, int delay, NQueensGUI gui, int threadId) {
         this.size = size;
-        this.sharedBoard = sharedBoard;
-        this.solved = solved;
+        this.sharedSolutions = sharedSolutions;
         this.stopped = stopped;
         this.delay = delay;
         this.gui = gui;
@@ -43,13 +44,27 @@ public class IterativeNQueenSolverGUI {
 
     /**
      * Main solving method - starts from a specific column in row 0
-     * Uses iterative backtracking to avoid stack overflow for large N
+     * Uses iterative backtracking to find ALL solutions
      * 
      * @param row0Col Starting column for queen in row 0
      */
     public void solveFromColumn(int row0Col) {
-        // Check if already solved or stopped
-        if (solved.get() || stopped.get()) return;
+        // Check if stopped
+        if (stopped.get()) return;
+
+        // Special case for N=1
+        if (size == 1) {
+            int[][] solution = new int[1][1];
+            solution[0][0] = 1;
+            synchronized (sharedSolutions) {
+                sharedSolutions.add(deepCopy(solution));
+            }
+            updateLocalBoard(new int[]{0}, 1);
+            notifyGUI(1, false);
+            gui.notifySolutionFound(threadId, solution);
+            solutionsFoundByThisThread++;
+            return;
+        }
 
         // Array to track queen positions: rows[i] = column of queen in row i
         int[] rows = new int[size];
@@ -62,12 +77,12 @@ public class IterativeNQueenSolverGUI {
         int r = 1;  // Start from row 1
         int c = 0;  // Current column to try
 
-        // Iterative backtracking loop
-        while (r > 0 && !solved.get() && !stopped.get()) {
+        // Iterative backtracking loop - continues until all solutions explored
+        while (r > 0 && !stopped.get()) {
             boolean found = false;
             
             // Try to place queen in current row
-            while (c < size && !solved.get() && !stopped.get()) {
+            while (c < size && !stopped.get()) {
                 if (isSafe(rows, r, c)) {
                     rows[r] = c;
                     found = true;
@@ -97,23 +112,33 @@ public class IterativeNQueenSolverGUI {
                 
                 // Check if we've placed all queens (solution found!)
                 if (r == size) {
-                    // Atomically claim the solution
-                    if (solved.compareAndSet(false, true)) {
-                        // Copy solution to shared board
-                        synchronized (sharedBoard) {
-                            for (int i = 0; i < size; i++) {
-                                for (int j = 0; j < size; j++) {
-                                    sharedBoard[i][j] = (rows[i] == j) ? 1 : 0;
-                                }
-                            }
-                        }
-                        
-                        // Final update to GUI with solution
-                        updateLocalBoard(rows, size);
-                        notifyGUI(size, false);
-                        markSolved();
+                    // Found a complete solution - add it to shared list
+                    int[][] solution = createBoardFromRows(rows);
+                    
+                    synchronized (sharedSolutions) {
+                        sharedSolutions.add(deepCopy(solution));
                     }
-                    return;
+                    
+                    solutionsFoundByThisThread++;
+                    
+                    // Notify GUI of new solution
+                    updateLocalBoard(rows, size);
+                    notifyGUI(size, false);
+                    gui.notifySolutionFound(threadId, solution);
+                    
+                    // Extra pause to show the solution
+                    if (delay > 0) {
+                        try {
+                            Thread.sleep(delay * 2);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                    }
+                    
+                    // Backtrack to find more solutions
+                    r--;
+                    c = rows[r] + 1;
                 }
             } else {
                 // Backtrack: no valid position found in current row
@@ -137,8 +162,11 @@ public class IterativeNQueenSolverGUI {
             }
         }
         
-        // Thread finished without finding solution
+        // Thread finished - mark as completed
         notifyGUI(0, false);
+        if (solutionsFoundByThisThread > 0) {
+            markSolved();
+        }
     }
 
     /**
@@ -183,19 +211,30 @@ public class IterativeNQueenSolverGUI {
     }
 
     /**
+     * Creates a 2D board from the rows array
+     */
+    private int[][] createBoardFromRows(int[] rows) {
+        int[][] board = new int[size][size];
+        for (int i = 0; i < size; i++) {
+            board[i][rows[i]] = 1;
+        }
+        return board;
+    }
+
+    /**
      * Notifies GUI of current state
      * 
      * @param currentRow Current row being processed
      * @param working Whether the thread is actively working
      */
     private void notifyGUI(int currentRow, boolean working) {
-        if (gui != null && !solved.get()) {
+        if (gui != null) {
             gui.updateThreadPanel(threadId, copyBoard(localBoard), currentRow, working);
         }
     }
 
     /**
-     * Marks this thread as having found a solution in the GUI
+     * Marks this thread as having found solutions in the GUI
      */
     private void markSolved() {
         if (gui != null) {
@@ -216,5 +255,23 @@ public class IterativeNQueenSolverGUI {
             System.arraycopy(board[i], 0, copy[i], 0, size);
         }
         return copy;
+    }
+
+    /**
+     * Creates a deep copy of a board
+     */
+    private int[][] deepCopy(int[][] board) {
+        int[][] copy = new int[board.length][board.length];
+        for (int i = 0; i < board.length; i++) {
+            System.arraycopy(board[i], 0, copy[i], 0, board.length);
+        }
+        return copy;
+    }
+    
+    /**
+     * Get number of solutions found by this thread
+     */
+    public int getSolutionsCount() {
+        return solutionsFoundByThisThread;
     }
 }

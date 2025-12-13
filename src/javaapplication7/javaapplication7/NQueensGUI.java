@@ -8,6 +8,7 @@ import java.util.List;
 
 /**
  * Enhanced N-Queens GUI with integration to Board and MultiThreadNQueenSolverGUI
+ * Now finds and displays ALL solutions
  */
 public class NQueensGUI extends JFrame {
     
@@ -41,7 +42,7 @@ public class NQueensGUI extends JFrame {
     private MultiThreadNQueenSolverGUI solver;
     
     public NQueensGUI() {
-        setTitle("N-Queens Multi-threaded Solver - Real-time Visualization");
+        setTitle("N-Queens Multi-threaded Solver - Find All Solutions");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLayout(new BorderLayout(10, 10));
         getContentPane().setBackground(new Color(43, 43, 43));
@@ -108,7 +109,7 @@ public class NQueensGUI extends JFrame {
         
         inputPanel.add(Box.createHorizontalStrut(20));
         
-        startButton = new JButton("Start Solving");
+        startButton = new JButton("Find All Solutions");
         startButton.setFont(new Font("Arial", Font.BOLD, 14));
         startButton.setBackground(new Color(76, 175, 80));
         startButton.setForeground(Color.WHITE);
@@ -281,10 +282,11 @@ public class NQueensGUI extends JFrame {
             threadSpinner.setEnabled(false);
             delaySpinner.setEnabled(false);
             
-            statusLabel.setText("Solving...");
+            statusLabel.setText("Finding all solutions...");
             progressBar.setIndeterminate(true);
             
             log("Starting solver with N=" + currentN + ", Threads=" + currentThreadCount + ", Delay=" + currentDelay + "ms");
+            log("Searching for ALL solutions...");
             
             // Create Board using the Board class
             board = new Board(currentN);
@@ -308,8 +310,8 @@ public class NQueensGUI extends JFrame {
                     solver = new MultiThreadNQueenSolverGUI(board, currentThreadCount, currentDelay, this);
                     solver.solve();
                     
-                    // Get the solved board
-                    int[][] solvedBoard = board.getBoard();
+                    // Get all solutions
+                    List<int[][]> foundSolutions = solver.getAllSolutions();
                     
                     long endTime = System.currentTimeMillis();
                     long duration = endTime - startTime;
@@ -319,25 +321,22 @@ public class NQueensGUI extends JFrame {
                         progressBar.setValue(100);
                         
                         if (isRunning) {
-                            if (solver.isSolved()) {
-                                // Add the solution to display
-                                allSolutions.add(solvedBoard);
-                                addSolutionToPanel(solvedBoard, 0, 0);
-                                solutionCountLabel.setText("Solutions Found: " + allSolutions.size());
-                                
-                                statusLabel.setText("Solution found!");
-                                log("Solution found for N=" + currentN);
+                            int solutionCount = foundSolutions.size();
+                            
+                            if (solutionCount > 0) {
+                                statusLabel.setText("Found " + solutionCount + " solution(s)!");
+                                log("Successfully found " + solutionCount + " solution(s) for N=" + currentN);
                             } else {
-                                statusLabel.setText("No solution found");
-                                log("No solution found for N=" + currentN);
+                                statusLabel.setText("No solutions found");
+                                log("No solutions found for N=" + currentN);
                             }
                             
                             timeLabel.setText("Time: " + duration + " ms");
-                            log("Solving completed in " + duration + " ms");
+                            log("Search completed in " + duration + " ms");
                         } else {
                             statusLabel.setText("Stopped");
                             timeLabel.setText("Time: " + duration + " ms (interrupted)");
-                            log("Stopped by user");
+                            log("Stopped by user. Found " + foundSolutions.size() + " solution(s)");
                         }
                         
                         finishSolving();
@@ -423,19 +422,32 @@ public class NQueensGUI extends JFrame {
     }
     
     /**
-     * Mark thread as having found a solution
+     * Mark thread as having found solutions
      */
     public void markThreadSolved(int threadId) {
         if (threadId >= 0 && threadId < threadPanels.size()) {
             ThreadStatusPanel panel = threadPanels.get(threadId);
             SwingUtilities.invokeLater(() -> {
                 panel.setSolved(true);
-                panel.setStatus("Solution found!");
+                panel.setStatus("Found solutions!");
             });
         }
     }
     
-    private void addSolutionToPanel(int[][] board, int startCol, int threadId) {
+    /**
+     * Notify GUI that a new solution was found
+     * Called by IterativeNQueenSolverGUI when a solution is discovered
+     */
+    public void notifySolutionFound(int threadId, int[][] solution) {
+        SwingUtilities.invokeLater(() -> {
+            allSolutions.add(solution);
+            addSolutionToPanel(solution, threadId);
+            solutionCountLabel.setText("Solutions Found: " + allSolutions.size());
+            log("Thread " + threadId + " found a solution! Total: " + allSolutions.size());
+        });
+    }
+    
+    private void addSolutionToPanel(int[][] board, int threadId) {
         JPanel solutionContainer = new JPanel(new BorderLayout(5, 5));
         solutionContainer.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(new Color(70, 70, 70), 1),
@@ -455,7 +467,7 @@ public class NQueensGUI extends JFrame {
         solutionLabel.setForeground(Color.WHITE);
         infoPanel.add(solutionLabel);
         
-        JLabel detailLabel = new JLabel("N = " + board.length, SwingConstants.CENTER);
+        JLabel detailLabel = new JLabel("Thread " + threadId + " | N = " + board.length, SwingConstants.CENTER);
         detailLabel.setFont(new Font("Arial", Font.PLAIN, 10));
         detailLabel.setForeground(Color.LIGHT_GRAY);
         infoPanel.add(detailLabel);

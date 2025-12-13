@@ -1,5 +1,8 @@
 package javaapplication7;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -10,12 +13,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * - Real-time progress updates to GUI
  * - Configurable delay for visualization
  * - Thread-safe solution sharing
+ * - Finds ALL solutions, not just the first one
  */
 public class MultiThreadNQueenSolverGUI {
 
     private final Board board;
     private final int size;
-    private final AtomicBoolean solved = new AtomicBoolean(false);
+    private final List<int[][]> allSolutions;  // Synchronized list for all solutions
     private final AtomicBoolean stopped = new AtomicBoolean(false);
     private final int delay;
     private final NQueensGUI gui;
@@ -24,7 +28,7 @@ public class MultiThreadNQueenSolverGUI {
 
     /**
      * Constructor
-     * @param board The board to solve
+     * @param board The board to solve (used for backward compatibility)
      * @param threadCount Number of parallel threads
      * @param delay Delay in milliseconds for visualization
      * @param gui Reference to GUI for updates
@@ -35,25 +39,30 @@ public class MultiThreadNQueenSolverGUI {
         this.threadCount = threadCount;
         this.delay = delay;
         this.gui = gui;
+        this.allSolutions = Collections.synchronizedList(new ArrayList<>());
     }
 
     /**
      * Main solving method - distributes work across threads
+     * Each thread explores starting positions and finds all solutions in that branch
      */
     public void solve() {
         executor = Executors.newFixedThreadPool(threadCount);
-        Future<?>[] futures = new Future[size];
+        List<Future<?>> futures = new ArrayList<>();
 
+        // Determine how many starting columns to try
+        // For small N with few threads, we might try all columns
+        int columnsToTry = Math.min(size, Math.max(threadCount, size));
+        
         // Each thread starts with a different column in row 0
-        for (int col = 0; col < size && col < threadCount; col++) {
+        for (int col = 0; col < columnsToTry; col++) {
             final int startCol = col;
-            final int threadId = col;
+            final int threadId = col % threadCount;
             
-            futures[col] = executor.submit(() -> {
+            Future<?> future = executor.submit(() -> {
                 IterativeNQueenSolverGUI solver = new IterativeNQueenSolverGUI(
                     size, 
-                    board.getBoard(), 
-                    solved, 
+                    allSolutions,  // Pass shared solutions list
                     stopped,
                     delay,
                     gui,
@@ -61,15 +70,22 @@ public class MultiThreadNQueenSolverGUI {
                 );
                 solver.solveFromColumn(startCol);
             });
+            
+            futures.add(future);
         }
 
-        // Wait for all threads
-        for (int i = 0; i < size && i < threadCount; i++) {
+        // Wait for all threads to complete
+        for (Future<?> f : futures) {
             try {
-                futures[i].get();
+                f.get();
             } catch (Exception e) {
                 e.printStackTrace();
             }
+        }
+
+        // After all threads finish, update the board with first solution (for compatibility)
+        if (!allSolutions.isEmpty()) {
+            board.SetSolvedBoard(allSolutions.get(0));
         }
 
         executor.shutdown();
@@ -86,9 +102,23 @@ public class MultiThreadNQueenSolverGUI {
     }
 
     /**
-     * Checks if a solution was found
+     * Checks if any solutions were found
      */
     public boolean isSolved() {
-        return solved.get();
+        return !allSolutions.isEmpty();
+    }
+
+    /**
+     * Get all solutions found
+     */
+    public List<int[][]> getAllSolutions() {
+        return new ArrayList<>(allSolutions);
+    }
+
+    /**
+     * Get total number of solutions found
+     */
+    public int getSolutionCount() {
+        return allSolutions.size();
     }
 }
